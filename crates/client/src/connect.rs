@@ -62,7 +62,12 @@ impl Connection {
         spec.stdin = Input::Piped;
         spec.stdout = Output::Piped;
         spec.stderr = Output::Inherit;
-        spec.die_with_parent = true;
+        // The connect command is not tied to this process's death. If this process is killed,
+        // the pipe to the command's standard input closes, the remote side reads the end of its
+        // input and ends its process tree in order. Killing the connect command instead would,
+        // where that command is `offbox serve` itself, kill the one process that does the
+        // cleanup.
+        spec.die_with_parent = false;
         let (tree, pipes) = Tree::spawn(&spec).map_err(|error| match error {
             SpawnError::NotFound(program) => ClientError::ConnectProgramMissing { target: name(), program },
             SpawnError::Io { source, .. } => failed(source),

@@ -26,8 +26,9 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Lint
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # Every test program runs even after one fails, so one run shows all failures.
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --no-fail-fast
       # The tests that go through a real sshd start their own, on 127.0.0.1.
       - name: Test over SSH
         if: runner.os == 'Linux'

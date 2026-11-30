@@ -1,1 +1,4 @@
-/packaging/windows/offbox text eol=lf
+# Source files are checked out with LF on every PC. Without this, Git for Windows checks them
+# out with CRLF, and a file the program reads as text (a skill text, a test fixture) then
+# differs between Windows and the other platforms.
+* text=auto eol=lf
