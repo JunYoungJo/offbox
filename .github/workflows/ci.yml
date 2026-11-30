@@ -3,7 +3,10 @@ name: ci
 on:
   push:
     branches: [main]
+    # A change to documents alone does not need a build.
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
 
 env:
   CARGO_TERM_COLOR: always

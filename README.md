@@ -203,11 +203,11 @@ After a command that ran, the last line on stderr is `offbox: exit <code> after 
 
 | Platform | Checked | Not checked |
 | --- | --- | --- |
-| macOS | All automated tests, including the tests that go through a real `sshd`; trial runs with Claude Code and Codex | A remote machine other than this one; a real network share |
-| Linux | Compiles and passes lints for `x86_64-unknown-linux-gnu` at the first implementation | Never run |
-| Windows | Compiles and passes lints for `x86_64-pc-windows-msvc` | Never run: Job Objects, program lookup, PowerShell scripts and the Git Bash script are untested |
+| macOS | All automated tests on a development machine, including the tests that go through a real `sshd`; trial runs with Claude Code and Codex | A remote machine other than the local one; a real network share |
+| Linux | All automated tests on GitHub Actions (`ubuntu-latest`), including the tests that go through a real `sshd` | A real network share; agents |
+| Windows | All automated tests on GitHub Actions (`windows-latest`): Job Objects ending a process tree, program lookup for `.cmd` files, PowerShell scripts with their exit code and UTF-8 output, `doctor` | A Windows machine as the ssh remote (OpenSSH server); the Git Bash script; agents |
 
-Passing tests on one system do not establish that the other two work. Combinations of different systems (for example a Windows machine with a macOS remote) are covered only by the path conversion tests.
+Every test so far ran with both sides on one machine. Combinations of different systems (for example a Windows machine with a macOS remote) are covered only by the path conversion tests, and no run has gone through a real network share.
 
 ## Development
 
