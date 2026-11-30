@@ -1,0 +1,16 @@
+[package]
+name = "offbox-shell"
+description = "How a command is handed to the shell of an offbox target"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

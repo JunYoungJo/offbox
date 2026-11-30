@@ -1,0 +1,21 @@
+[package]
+name = "offbox-client"
+description = "The local side of offbox: picks the target for a folder, connects, runs a command and relays its output"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+offbox-pathmap.workspace = true
+offbox-protocol.workspace = true
+offbox-shell.workspace = true
+offbox-supervise.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

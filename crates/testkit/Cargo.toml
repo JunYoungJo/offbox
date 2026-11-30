@@ -1,0 +1,10 @@
+[package]
+name = "offbox-testkit"
+description = "Helpers shared by the tests of the offbox crates; not part of the product"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

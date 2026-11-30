@@ -1,0 +1,28 @@
+[package]
+name = "offbox-supervise"
+description = "Starts a process tree and guarantees that it can be ended as a whole"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+offbox-testkit.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

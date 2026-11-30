@@ -1,0 +1,36 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS is run on the development machine. It is left out here because a macOS runner
+        # uses up a private repository's minutes ten times as fast as a Linux one.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --workspace
+      # The tests that go through a real sshd start their own, on 127.0.0.1.
+      - name: Test over SSH
+        if: runner.os == 'Linux'
+        run: |
+          sudo mkdir -p /run/sshd
+          cargo test -p offbox --test ssh_unix -- --ignored

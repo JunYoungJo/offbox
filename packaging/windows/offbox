@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Starts offbox.exe from Git Bash.
+#
+# Git Bash rewrites arguments that look like POSIX paths before it starts a Windows program:
+# "/c" becomes "C:\", "/m:8" becomes a path, and so on. offbox must receive its arguments
+# exactly as typed, and it understands drive paths written the Git Bash way (/z/dir) itself.
+# Put this file next to offbox.exe, in a folder on PATH.
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+exec "$(dirname "$0")/offbox.exe" "$@"

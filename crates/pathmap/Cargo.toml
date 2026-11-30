@@ -1,0 +1,15 @@
+[package]
+name = "offbox-pathmap"
+description = "Path formats, mounts and path rewriting between a local and a remote view of the same folder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
