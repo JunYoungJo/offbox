@@ -46,7 +46,7 @@ offbox is for a setup where both machines see one source folder. The agent reads
 - **The whole process tree ends** — A process group on Unix and a Job Object on Windows hold everything the command starts. Cancelling, a lost connection, or 20 seconds of silence from your machine ends all of it.
 - **The complete output in a log** — The last line on stderr names a log file, so an agent can read the part its tool cut off.
 - **Any reachable target** — A target is "a command that starts `offbox serve` over there": `ssh` by default, `docker exec -i` for a container, anything that connects standard input and output.
-- **A skill for agents** — `offbox skills install` adds a short skill for Claude Code and for Codex and other agents. The guide itself is printed by the installed program, so it always matches the installed version.
+- **A skill and a rule for agents** — `offbox install` adds a short skill for Claude Code and for Codex and other agents, and a short rule to their instruction files that has them check `offbox where` before they build. The guide itself is printed by the installed program, so it always matches the installed version.
 - **`offbox where`** — Tells whether a folder is shared and which target it belongs to, without connecting.
 - **`offbox doctor`** — Checks the connection, both roots of each mount, that the two roots really are one folder, and that the shell passes exit codes on.
 - **Works inside an agent's sandbox** — A blocked network is reported as `connect_failed`, not as a missing installation, and the log falls back to the temporary folder when the usual one cannot be written.
@@ -91,7 +91,16 @@ On Windows with Git Bash, copy `packaging/windows/offbox` next to `offbox.exe`. 
 
 ### Configure
 
-The configuration file is `~/.config/offbox/config.toml`, `%APPDATA%\offbox\config.toml` on Windows, or the file named by `OFFBOX_CONFIG`.
+The configuration file is `~/.config/offbox/config.toml`, `%APPDATA%\offbox\config.toml` on Windows, or the file named by `OFFBOX_CONFIG`. A target reached with ssh can be written with a command, which keeps the rest of the file:
+
+```sh
+offbox doctor --ssh build-server    # can this machine log in, and does the remote side run the same offbox?
+offbox target add build --ssh build-server --local /Volumes/src --remote /srv/src
+offbox target list
+offbox target remove build
+```
+
+The same target written by hand:
 
 ```toml
 [targets.build]
@@ -134,6 +143,8 @@ ok   build: /Volumes/src and /srv/src are the same folder
 ok   build: the shell sh passes exit codes on
 ```
 
+A line that fails names the reason, for example `FAIL[not_same_folder] ...` or `FAIL[local_root_missing] ...`. `offbox doctor --json` prints the same findings as one JSON object.
+
 ### Run
 
 ```sh
@@ -149,18 +160,29 @@ offbox path src/main.c                      # the remote path of a local file
 ## For agents
 
 ```sh
-offbox skills install             # ~/.claude/skills/offbox and ~/.agents/skills/offbox
-offbox skills install --project   # into the current project instead
+offbox install              # the skill and the rule, in the home folder
+offbox install --project    # into the current project instead
+offbox uninstall            # removes what offbox install wrote
 ```
 
-Claude Code reads `.claude/skills`; Codex and other agents read `.agents/skills`. The installed skill is a short file: it says when offbox applies and tells the agent to read the guide from the program.
+What `offbox install` writes:
+
+| | Claude Code | Codex and other agents |
+| --- | --- | --- |
+| The skill | `~/.claude/skills/offbox/SKILL.md` | `~/.agents/skills/offbox/SKILL.md` |
+| The rule | `~/.claude/CLAUDE.md` | `AGENTS.md` in Codex's folder (`CODEX_HOME`, or `~/.codex`) |
+
+- **The skill** is a short file: it says when offbox applies, the rules that always hold while it is in use, and tells the agent to read the guide from the program.
+- **The rule** is a few lines between `<!-- offbox:rule:start -->` and `<!-- offbox:rule:end -->`. It tells the agent to run `offbox where` before it builds, tests or runs a program in a folder, and to go through `offbox run` when the folder is shared. An agent therefore needs no hint from you to work remotely in a shared folder. With no configuration file, `offbox where` answers "not shared", so the rule does no harm before offbox is set up.
+- **Then ask the agent to set offbox up.** The skill points it to the setup guide:
 
 ```sh
 offbox skills get use             # running commands and acting on the result
 offbox skills get setup           # setting up a new pair of machines, step by step
 ```
 
-- **A file offbox did not write is never replaced** unless you pass `--force`; `offbox skills uninstall` removes only what offbox installed.
+- **Only what offbox wrote is replaced or removed.** The rest of an instruction file stays. A skill file that offbox did not write is replaced only with `--force`.
+- **The agents' permission settings and hooks are yours.** offbox does not add allow rules or hooks; add them yourself if you want `offbox` commands to run without asking.
 - **Setup is a procedure, not a command.** The setup guide lists the steps, who does each one (the agent or you), and the check after each. Steps that need administrator rights or a password are yours.
 - **Sandboxed agents need network access for `offbox run`**, because it starts ssh. Codex blocks the network by default; the failure is reported as `connect_failed`.
 - **Without the skill** an agent that is told to use offbox can work from `offbox --help`.

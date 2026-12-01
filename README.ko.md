@@ -46,7 +46,7 @@ offbox는 두 장비가 같은 소스 폴더를 보고 있는 구성을 위한 �
 - **프로세스 트리 전체 종료** — Unix에서는 프로세스 그룹, Windows에서는 Job Object가 명령이 시작한 것을 모두 묶습니다. 취소, 연결 끊김, 내 PC로부터 20초간 신호 없음 중 하나가 생기면 전부 종료합니다.
 - **전체 출력 로그** — stderr 마지막 줄이 로그 파일을 알려 줍니다. 에이전트의 도구가 잘라 낸 부분을 다시 읽을 수 있습니다.
 - **닿을 수 있는 곳이면 어디든** — target은 "저쪽에서 `offbox serve`를 시작하는 명령"입니다. 기본은 `ssh`이고, 컨테이너는 `docker exec -i`처럼 표준 입출력을 이어 주는 명령이면 됩니다.
-- **에이전트용 스킬** — `offbox skills install`이 Claude Code용과 Codex 등 다른 에이전트용으로 짧은 스킬을 설치합니다. 안내문 본문은 설치된 프로그램이 출력하므로 항상 설치된 버전과 일치합니다.
+- **에이전트용 스킬과 규칙** — `offbox install`이 Claude Code용과 Codex 등 다른 에이전트용으로 짧은 스킬을 설치하고, 두 에이전트의 지시 파일에 빌드 전에 `offbox where`로 확인하라는 짧은 규칙을 넣습니다. 안내문 본문은 설치된 프로그램이 출력하므로 항상 설치된 버전과 일치합니다.
 - **`offbox where`** — 폴더가 공유되어 있는지, 어느 target에 속하는지를 접속하지 않고 알려 줍니다.
 - **`offbox doctor`** — 접속, 각 mount의 양쪽 루트, 두 루트가 실제로 같은 폴더인지, 셸이 종료 코드를 돌려주는지를 확인합니다.
 - **에이전트의 샌드박스 안에서도 동작** — 네트워크가 막힌 경우를 설치 누락이 아니라 `connect_failed`로 알리고, 기본 로그 폴더에 쓸 수 없으면 임시 폴더에 로그를 남깁니다.
@@ -91,7 +91,16 @@ Windows에서 Git Bash를 쓰면 `packaging/windows/offbox`를 `offbox.exe` 옆�
 
 ### 설정
 
-설정 파일은 `~/.config/offbox/config.toml`, Windows에서는 `%APPDATA%\offbox\config.toml`, 또는 `OFFBOX_CONFIG`가 가리키는 파일입니다.
+설정 파일은 `~/.config/offbox/config.toml`, Windows에서는 `%APPDATA%\offbox\config.toml`, 또는 `OFFBOX_CONFIG`가 가리키는 파일입니다. ssh로 닿는 target은 명령으로 기록할 수 있고, 파일의 나머지 내용은 그대로 남습니다.
+
+```sh
+offbox doctor --ssh build-server    # 이 PC에서 로그인되는지, 원격에 같은 버전의 offbox가 있는지
+offbox target add build --ssh build-server --local /Volumes/src --remote /srv/src
+offbox target list
+offbox target remove build
+```
+
+같은 target을 손으로 쓰면 다음과 같습니다.
 
 ```toml
 [targets.build]
@@ -134,6 +143,8 @@ ok   build: /Volumes/src and /srv/src are the same folder
 ok   build: the shell sh passes exit codes on
 ```
 
+실패한 줄에는 이유가 붙습니다. 예: `FAIL[not_same_folder] ...`, `FAIL[local_root_missing] ...`. `offbox doctor --json`은 같은 결과를 JSON 객체 하나로 출력합니다.
+
 ### 실행
 
 ```sh
@@ -149,18 +160,29 @@ offbox path src/main.c                      # 로컬 파일의 원격 경로
 ## 에이전트 연동
 
 ```sh
-offbox skills install             # ~/.claude/skills/offbox 와 ~/.agents/skills/offbox
-offbox skills install --project   # 현재 프로젝트 안에 설치
+offbox install              # 스킬과 규칙을 홈 폴더에 설치
+offbox install --project    # 현재 프로젝트 안에 설치
+offbox uninstall            # offbox install이 쓴 것을 지움
 ```
 
-Claude Code는 `.claude/skills`를, Codex와 다른 에이전트는 `.agents/skills`를 읽습니다. 설치되는 스킬은 짧은 파일입니다. offbox를 언제 쓰는지 알려 주고, 안내문은 프로그램에서 읽으라고 지시합니다.
+`offbox install`이 쓰는 것:
+
+| | Claude Code | Codex와 다른 에이전트 |
+| --- | --- | --- |
+| 스킬 | `~/.claude/skills/offbox/SKILL.md` | `~/.agents/skills/offbox/SKILL.md` |
+| 규칙 | `~/.claude/CLAUDE.md` | Codex 폴더(`CODEX_HOME`, 없으면 `~/.codex`)의 `AGENTS.md` |
+
+- **스킬**은 짧은 파일입니다. offbox를 언제 쓰는지, 쓰는 동안 늘 지킬 규칙을 알려 주고, 안내문은 프로그램에서 읽으라고 지시합니다.
+- **규칙**은 `<!-- offbox:rule:start -->`와 `<!-- offbox:rule:end -->` 사이의 몇 줄입니다. 에이전트가 어떤 폴더에서 빌드, 테스트, 프로그램 실행을 하기 전에 `offbox where`를 실행하고, 공유 폴더이면 `offbox run`으로 실행하게 합니다. 그래서 공유 폴더에서는 따로 말하지 않아도 에이전트가 원격으로 실행합니다. 설정 파일이 없으면 `offbox where`는 "공유 아님"으로 답하므로, 설정 전에도 이 규칙이 다른 작업을 막지 않습니다.
+- **그다음 에이전트에게 offbox 설정을 요청합니다.** 스킬이 에이전트를 설정 안내문으로 안내합니다.
 
 ```sh
 offbox skills get use             # 명령을 실행하고 결과에 따라 행동하는 방법
 offbox skills get setup           # 새 장비 쌍을 설정하는 단계별 절차
 ```
 
-- **offbox가 쓰지 않은 파일은 바꾸지 않습니다.** `--force`를 준 경우에만 덮어씁니다. `offbox skills uninstall`은 offbox가 설치한 것만 지웁니다.
+- **offbox가 쓴 것만 바꾸거나 지웁니다.** 지시 파일의 나머지 내용은 그대로 둡니다. offbox가 쓰지 않은 스킬 파일은 `--force`를 준 경우에만 덮어씁니다.
+- **에이전트의 승인 설정과 훅은 사용자의 몫입니다.** offbox는 허용 규칙이나 훅을 넣지 않습니다. `offbox` 명령을 묻지 않고 실행하게 하려면 직접 넣습니다.
 - **setup은 명령이 아니라 절차입니다.** setup 안내문은 단계, 각 단계의 담당(에이전트 또는 사람), 단계마다의 확인 방법을 적어 둡니다. 관리자 권한이나 비밀번호가 필요한 단계는 사람이 합니다.
 - **샌드박스에서 동작하는 에이전트는 `offbox run`에 네트워크 접근이 필요합니다.** ssh를 시작하기 때문입니다. Codex는 기본적으로 네트워크를 막으며, 이때의 실패는 `connect_failed`로 나옵니다.
 - **스킬이 없어도** offbox를 쓰라는 지시를 받은 에이전트는 `offbox --help`만으로 쓸 수 있습니다.
