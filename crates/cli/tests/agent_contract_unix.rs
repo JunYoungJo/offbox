@@ -129,6 +129,88 @@ fn where_tells_a_shared_folder_from_one_that_is_not() {
 }
 
 #[test]
+fn where_answers_not_shared_before_offbox_is_set_up() {
+    let world = World::new();
+    std::fs::remove_file(&world.config).unwrap();
+
+    let text = world.run(&["where"]);
+    assert_eq!(text.status.code(), Some(1), "{}", stderr(&text));
+    assert!(stdout(&text).starts_with("shared: no\n"), "{}", stdout(&text));
+    assert!(stderr(&text).is_empty(), "not being set up is an answer, not an error: {}", stderr(&text));
+
+    let json = world.run(&["where", "--json"]);
+    assert_eq!(json.status.code(), Some(1), "{}", stderr(&json));
+    let answer: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(answer["shared"], false);
+    assert_eq!(answer["local_roots"], serde_json::json!([]));
+}
+
+#[test]
+fn where_reports_a_broken_configuration_file_instead_of_answering() {
+    let world = World::new();
+    world.write_config("[targets.broken");
+    failed_with(&world.run(&["where"]), "config_invalid");
+}
+
+#[test]
+fn a_configuration_without_targets_shares_nothing() {
+    let world = World::new();
+    world.write_config("[logs]\nkeep = 3\n");
+    let answer = world.run(&["where"]);
+    assert_eq!(answer.status.code(), Some(1), "{}", stderr(&answer));
+    assert!(stdout(&answer).starts_with("shared: no\n"), "{}", stdout(&answer));
+
+    let doctor = world.run(&["doctor"]);
+    assert_eq!(doctor.status.code(), Some(1), "{}", stderr(&doctor));
+    assert!(stdout(&doctor).starts_with("FAIL[no_targets] "), "{}", stdout(&doctor));
+}
+
+#[test]
+fn targets_are_written_listed_and_removed_through_commands() {
+    let world = World::new();
+    std::fs::remove_file(&world.config).unwrap();
+    let (local, remote) = (world.real.display().to_string(), world.link.display().to_string());
+
+    let added = world.run(&["target", "add", "box", "--ssh", "build-server", "--local", &local, "--remote", &remote]);
+    assert_eq!(added.status.code(), Some(0), "{}", stderr(&added));
+    let shared = world.run(&["where"]);
+    assert_eq!(shared.status.code(), Some(0), "{}", stderr(&shared));
+    assert!(stdout(&shared).contains("target: box\n"), "{}", stdout(&shared));
+
+    let listed: serde_json::Value = serde_json::from_str(&stdout(&world.run(&["target", "list", "--json"]))).unwrap();
+    assert_eq!(listed[0]["name"], "box");
+    assert_eq!(listed[0]["mounts"][0]["local"], local.as_str());
+    assert_eq!(listed[0]["mounts"][0]["remote"], remote.as_str());
+
+    let removed = world.run(&["target", "remove", "box"]);
+    assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+    assert_eq!(world.run(&["where"]).status.code(), Some(1));
+}
+
+#[test]
+fn a_target_is_not_written_over_another_or_when_it_would_not_work() {
+    let world = World::new();
+    let before = std::fs::read_to_string(&world.config).unwrap();
+    let (local, remote) = (world.real.display().to_string(), world.link.display().to_string());
+    let add = |name: &str, extra: &[&str]| {
+        let mut args = vec!["target", "add", name, "--ssh", "host", "--local", &local, "--remote", &remote];
+        args.extend_from_slice(extra);
+        world.run(&args)
+    };
+
+    failed_with(&add("here", &[]), "target_exists");
+    failed_with(&add("other", &["--shell", "fish"]), "config_invalid");
+    failed_with(&world.run(&["target", "remove", "nope"]), "unknown_target");
+    assert_eq!(std::fs::read_to_string(&world.config).unwrap(), before, "nothing was written");
+}
+
+#[test]
+fn doctor_refuses_an_ssh_host_that_looks_like_an_option() {
+    let world = World::new();
+    failed_with(&world.run(&["doctor", "--ssh", "-oProxyCommand=evil"]), "usage");
+}
+
+#[test]
 fn where_does_not_connect() {
     let world = World::new();
     world.write_config(&world.target_connecting_with("['offbox-no-such-program']"));
@@ -202,9 +284,26 @@ fn an_unknown_guide_or_reference_is_an_error_that_lists_what_exists() {
     failed_with(&world.run(&["skills", "get", "setup", "--ref", "nope"]), "unknown_skill");
 }
 
-/// `offbox` run in `dir` with `home` as the home folder.
+/// `offbox` run in `dir` with `home` as the home folder, and Codex's folder in its usual place.
 fn offbox_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
-    Command::new(BIN).current_dir(dir).env("HOME", home).args(args).stdin(Stdio::null()).output().unwrap()
+    Command::new(BIN)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env_remove("CODEX_HOME")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+const RULE_START: &str = "<!-- offbox:rule:start -->";
+const RULE_END: &str = "<!-- offbox:rule:end -->";
+
+/// The rule block in `text`, from its start line to its end line.
+fn rule_in(text: &str) -> &str {
+    let start = text.find(RULE_START).unwrap_or_else(|| panic!("no rule in: {text}"));
+    let end = text.find(RULE_END).unwrap_or_else(|| panic!("no end of the rule in: {text}")) + RULE_END.len();
+    &text[start..end]
 }
 
 #[test]
@@ -213,7 +312,7 @@ fn the_skill_is_installed_for_claude_code_and_for_other_agents() {
     let home = dir.path().join("home");
     std::fs::create_dir(&home).unwrap();
 
-    let installed = offbox_in(dir.path(), &home, &["skills", "install"]);
+    let installed = offbox_in(dir.path(), &home, &["install"]);
     assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
     for agent_folder in [".claude", ".agents"] {
         let skill = home.join(agent_folder).join("skills").join("offbox").join("SKILL.md");
@@ -225,23 +324,104 @@ fn the_skill_is_installed_for_claude_code_and_for_other_agents() {
         assert!(description.len() <= 1024 && description.contains("offbox"), "{description}");
     }
 
-    let again = offbox_in(dir.path(), &home, &["skills", "install"]);
+    let again = offbox_in(dir.path(), &home, &["install"]);
     assert_eq!(again.status.code(), Some(0), "installing twice changes nothing: {}", stderr(&again));
 }
 
 #[test]
-fn the_skill_can_be_installed_into_a_project() {
+fn the_rule_is_added_to_the_instruction_files_of_both_agents_and_what_is_there_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let claude = home.join(".claude/CLAUDE.md");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, "# Mine\n\n- keep this\n").unwrap();
+
+    let installed = offbox_in(dir.path(), &home, &["install"]);
+    assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
+    let claude_text = std::fs::read_to_string(&claude).unwrap();
+    assert!(claude_text.starts_with("# Mine\n\n- keep this\n"), "{claude_text}");
+    let codex_text = std::fs::read_to_string(home.join(".codex/AGENTS.md")).unwrap();
+    for rule in [rule_in(&claude_text), rule_in(&codex_text)] {
+        assert!(rule.contains("offbox where") && rule.contains("offbox run"), "{rule}");
+    }
+
+    let again = offbox_in(dir.path(), &home, &["install"]);
+    assert_eq!(again.status.code(), Some(0), "{}", stderr(&again));
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), claude_text, "installing twice changes nothing");
+}
+
+#[test]
+fn codex_home_moves_the_codex_instruction_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let codex_home = dir.path().join("codex-home");
+    std::fs::create_dir(&home).unwrap();
+
+    let installed = Command::new(BIN)
+        .current_dir(dir.path())
+        .env("HOME", &home)
+        .env("CODEX_HOME", &codex_home)
+        .arg("install")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
+    rule_in(&std::fs::read_to_string(codex_home.join("AGENTS.md")).unwrap());
+    assert!(!home.join(".codex").exists());
+}
+
+#[test]
+fn an_older_rule_is_replaced_and_the_file_keeps_its_line_endings() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let claude = home.join(".claude/CLAUDE.md");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, format!("# Mine\r\n\r\n{RULE_START}\r\nan older rule\r\n{RULE_END}\r\n")).unwrap();
+
+    let installed = offbox_in(dir.path(), &home, &["install"]);
+    assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
+    let text = std::fs::read_to_string(&claude).unwrap();
+    assert!(text.starts_with("# Mine\r\n\r\n"), "{text:?}");
+    assert!(!text.contains("an older rule"), "{text}");
+    assert!(rule_in(&text).contains("offbox where"), "{text}");
+    assert!(!text.replace("\r\n", "").contains('\n'), "every line still ends with CRLF: {text:?}");
+}
+
+#[test]
+fn broken_rule_markers_stop_the_install_before_anything_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let claude = home.join(".claude/CLAUDE.md");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let broken = format!("# Mine\n{RULE_START}\nhalf a rule\n");
+    std::fs::write(&claude, &broken).unwrap();
+
+    failed_with(&offbox_in(dir.path(), &home, &["install"]), "rule_conflict");
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), broken);
+    assert!(!home.join(".claude/skills").exists(), "nothing is written when any place cannot be changed");
+    assert!(!home.join(".codex").exists());
+}
+
+#[test]
+fn everything_can_be_installed_into_a_project() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     let project = dir.path().join("project");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&project).unwrap();
 
-    let installed = offbox_in(&project, &home, &["skills", "install", "--project"]);
+    let installed = offbox_in(&project, &home, &["install", "--project"]);
     assert_eq!(installed.status.code(), Some(0), "{}", stderr(&installed));
     assert!(project.join(".claude/skills/offbox/SKILL.md").is_file());
     assert!(project.join(".agents/skills/offbox/SKILL.md").is_file());
-    assert!(!home.join(".claude").exists(), "a project install leaves the home folder alone");
+    rule_in(&std::fs::read_to_string(project.join("CLAUDE.md")).unwrap());
+    rule_in(&std::fs::read_to_string(project.join("AGENTS.md")).unwrap());
+    assert!(std::fs::read_dir(&home).unwrap().next().is_none(), "a project install leaves the home folder alone");
+
+    let removed = offbox_in(&project, &home, &["uninstall", "--project"]);
+    assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+    assert!(!project.join("CLAUDE.md").exists() && !project.join("AGENTS.md").exists());
+    assert!(!project.join(".claude/skills/offbox").exists());
 }
 
 #[test]
@@ -252,12 +432,13 @@ fn a_skill_file_written_by_someone_else_is_never_replaced_without_force() {
     std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
     std::fs::write(&foreign, "---\nname: offbox\ndescription: my own notes\n---\nmine\n").unwrap();
 
-    let refused = offbox_in(dir.path(), &home, &["skills", "install"]);
+    let refused = offbox_in(dir.path(), &home, &["install"]);
     failed_with(&refused, "skill_conflict");
     assert!(std::fs::read_to_string(&foreign).unwrap().ends_with("mine\n"));
     assert!(!home.join(".agents").exists(), "nothing is written when any place conflicts");
+    assert!(!home.join(".codex").exists(), "nothing is written when any place conflicts");
 
-    let forced = offbox_in(dir.path(), &home, &["skills", "install", "--force"]);
+    let forced = offbox_in(dir.path(), &home, &["install", "--force"]);
     assert_eq!(forced.status.code(), Some(0), "{}", stderr(&forced));
     assert!(std::fs::read_to_string(&foreign).unwrap().contains("offbox skills get use"));
 }
@@ -267,23 +448,15 @@ fn an_installed_skill_with_other_line_endings_or_an_older_text_is_ours() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
     std::fs::create_dir(&home).unwrap();
-    assert_eq!(offbox_in(dir.path(), &home, &["skills", "install"]).status.code(), Some(0));
+    assert_eq!(offbox_in(dir.path(), &home, &["install"]).status.code(), Some(0));
 
     let skill = home.join(".claude/skills/offbox/SKILL.md");
     let current = std::fs::read_to_string(&skill).unwrap();
     std::fs::write(&skill, current.replace('\n', "\r\n")).unwrap();
-    assert_eq!(
-        offbox_in(dir.path(), &home, &["skills", "install"]).status.code(),
-        Some(0),
-        "line endings are not a conflict"
-    );
+    assert_eq!(offbox_in(dir.path(), &home, &["install"]).status.code(), Some(0), "line endings are not a conflict");
 
     std::fs::write(&skill, format!("{current}\nan older sentence\n")).unwrap();
-    assert_eq!(
-        offbox_in(dir.path(), &home, &["skills", "install"]).status.code(),
-        Some(0),
-        "our own older text is replaced"
-    );
+    assert_eq!(offbox_in(dir.path(), &home, &["install"]).status.code(), Some(0), "our own older text is replaced");
     assert_eq!(std::fs::read_to_string(&skill).unwrap(), current);
 }
 
@@ -291,13 +464,31 @@ fn an_installed_skill_with_other_line_endings_or_an_older_text_is_ours() {
 fn uninstall_removes_only_what_offbox_installed() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().join("home");
-    std::fs::create_dir(&home).unwrap();
-    assert_eq!(offbox_in(dir.path(), &home, &["skills", "install"]).status.code(), Some(0));
+    let claude = home.join(".claude/CLAUDE.md");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, "# Mine\n\n- keep this\n").unwrap();
+    assert_eq!(offbox_in(dir.path(), &home, &["install"]).status.code(), Some(0));
     let foreign = home.join(".agents/skills/offbox/SKILL.md");
     std::fs::write(&foreign, "---\nname: offbox\ndescription: my own notes\n---\nmine\n").unwrap();
 
-    let removed = offbox_in(dir.path(), &home, &["skills", "uninstall"]);
+    let removed = offbox_in(dir.path(), &home, &["uninstall"]);
     assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
     assert!(!home.join(".claude/skills/offbox").exists());
     assert!(foreign.is_file(), "a file offbox did not write stays");
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), "# Mine\n\n- keep this\n", "the rest of the file stays");
+    assert!(!home.join(".codex/AGENTS.md").exists(), "a file that held only the rule is removed");
+}
+
+#[test]
+fn uninstall_leaves_a_file_with_broken_rule_markers_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let claude = home.join(".claude/CLAUDE.md");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let broken = format!("# Mine\n{RULE_END}\n{RULE_START}\n");
+    std::fs::write(&claude, &broken).unwrap();
+
+    let removed = offbox_in(dir.path(), &home, &["uninstall"]);
+    assert_eq!(removed.status.code(), Some(0), "{}", stderr(&removed));
+    assert_eq!(std::fs::read_to_string(&claude).unwrap(), broken);
 }

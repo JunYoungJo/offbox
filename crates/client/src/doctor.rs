@@ -38,31 +38,69 @@ pub enum Level {
 /// One line of the report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finding {
+    /// The target the finding is about; empty when it is about the whole file.
+    pub target: String,
     pub level: Level,
+    /// A fixed word for what is wrong, as the reasons of `ClientError`; `None` when all is well.
+    pub reason: Option<&'static str>,
     pub text: String,
 }
 
 /// Checks one target, or all of them, and hands each finding to `report` as it is made.
 pub fn doctor(config: &Config, target: Option<&str>, report: &mut dyn FnMut(Finding)) -> Result<(), ClientError> {
-    for target in eligible(config, target)? {
-        check_target(target, &mut |level, text| report(Finding { level, text }));
+    let targets = eligible(config, target)?;
+    if targets.is_empty() {
+        report(Finding {
+            target: String::new(),
+            level: Level::Fail,
+            reason: Some("no_targets"),
+            text: "the configuration file defines no target; add one with 'offbox target add'".to_string(),
+        });
+    }
+    for target in targets {
+        check_target(target, &mut |level, reason, text| {
+            report(Finding { target: target.name.clone(), level, reason, text });
+        });
     }
     Ok(())
 }
 
-type Report<'a> = &'a mut dyn FnMut(Level, String);
+/// Checks only that `target` can be reached and runs the same offbox: what can be known
+/// before the target's folders are written into the configuration file.
+pub fn doctor_connection(target: &Target, report: &mut dyn FnMut(Finding)) {
+    let mut report = |level, reason, text| report(Finding { target: target.name.clone(), level, reason, text });
+    if let Some(connection) = connect(target, &mut report) {
+        connection.close();
+    }
+}
+
+type Report<'a> = &'a mut dyn FnMut(Level, Option<&'static str>, String);
 
 fn check_target(target: &Target, report: Report<'_>) {
+    let Some(mut connection) = connect(target, report) else { return };
+    let os = connection.greeting.hello.os;
+    for mount in target.mounts.mounts() {
+        check_mount(target, mount, &mut connection, report);
+    }
+    connection.close();
+    check_shell(target, os, report);
+}
+
+/// Opens a connection and reports what the remote side said about itself.
+fn connect(target: &Target, report: Report<'_>) -> Option<Connection> {
     let name = &target.name;
-    let mut connection = match Connection::open(target) {
+    let connection = match Connection::open(target) {
         Ok(connection) => connection,
-        Err(error) => return report(Level::Fail, error.to_string()),
+        Err(error) => {
+            report(Level::Fail, Some(error.reason()), error.to_string());
+            return None;
+        }
     };
     let hello = &connection.greeting.hello;
-    let os = hello.os;
     report(
         Level::Ok,
-        format!("{name}: connected; the remote side runs offbox {} on {os:?} {}", hello.version, hello.arch),
+        None,
+        format!("{name}: connected; the remote side runs offbox {} on {:?} {}", hello.version, hello.os, hello.arch),
     );
     let noise = &connection.greeting.noise;
     if !noise.is_empty() {
@@ -70,6 +108,7 @@ fn check_target(target: &Target, report: Report<'_>) {
         let first_line = text.lines().next().unwrap_or_default();
         report(
             Level::Warn,
+            Some("login_noise"),
             format!(
                 "{name}: the remote side printed {} bytes before offbox serve started, beginning with \
                  \"{first_line}\"; a login script that prints slows every command down",
@@ -77,12 +116,7 @@ fn check_target(target: &Target, report: Report<'_>) {
             ),
         );
     }
-
-    for mount in target.mounts.mounts() {
-        check_mount(target, mount, &mut connection, report);
-    }
-    connection.close();
-    check_shell(target, os, report);
+    Some(connection)
 }
 
 fn check_mount(target: &Target, mount: &Mount, connection: &mut Connection, report: Report<'_>) {
@@ -93,17 +127,26 @@ fn check_mount(target: &Target, mount: &Mount, connection: &mut Connection, repo
     if !local_exists {
         report(
             Level::Fail,
+            Some("local_root_missing"),
             format!("{name}: the local root {local} is not a folder on this machine; is the share connected?"),
         );
     }
     let remote_exists = match connection.probe(ProbeRequest::Stat { path: remote.clone() }) {
         Ok(ProbeResult::Dir) => true,
         Ok(_) => {
-            report(Level::Fail, format!("{name}: the remote root {remote} is not a folder on the remote machine"));
+            report(
+                Level::Fail,
+                Some("remote_folder_missing"),
+                format!("{name}: the remote root {remote} is not a folder on the remote machine"),
+            );
             false
         }
         Err(error) => {
-            report(Level::Fail, format!("{name}: cannot look at the remote root {remote}: {error}"));
+            report(
+                Level::Fail,
+                Some(error.reason()),
+                format!("{name}: cannot look at the remote root {remote}: {error}"),
+            );
             false
         }
     };
@@ -111,18 +154,24 @@ fn check_mount(target: &Target, mount: &Mount, connection: &mut Connection, repo
         return;
     }
 
-    let (level, text) = same_folder(target, &local, &remote, connection);
-    report(level, format!("{name}: {text}"));
+    let (level, reason, text) = same_folder(target, &local, &remote, connection);
+    report(level, reason, format!("{name}: {text}"));
 }
 
 /// Checks that the two roots are one folder: a file made through one side must be there
 /// when looked at through the other. The remote side makes the file if it can; if it cannot
 /// (a read-only root), this side does.
-fn same_folder(target: &Target, local: &str, remote: &str, connection: &mut Connection) -> (Level, String) {
-    let same = (Level::Ok, format!("{local} and {remote} are the same folder"));
+fn same_folder(
+    target: &Target,
+    local: &str,
+    remote: &str,
+    connection: &mut Connection,
+) -> (Level, Option<&'static str>, String) {
+    let same = (Level::Ok, None, format!("{local} and {remote} are the same folder"));
     let different = |made_on: &str, missing_on: &str| {
         (
             Level::Fail,
+            Some("not_same_folder"),
             format!(
                 "{local} and {remote} are not the same folder: a file made in the {made_on} root did not appear \
                  in the {missing_on} root"
@@ -136,6 +185,7 @@ fn same_folder(target: &Target, local: &str, remote: &str, connection: &mut Conn
     let Some(remote_marker) = remote_marker.map(|mapped| mapped.path) else {
         return (
             Level::Warn,
+            Some("same_folder_unchecked"),
             format!(
                 "cannot check that {local} and {remote} are the same folder: the path of a test file is not valid text"
             ),
@@ -163,6 +213,7 @@ fn same_folder(target: &Target, local: &str, remote: &str, connection: &mut Conn
         }
         Err(local_refusal) => (
             Level::Warn,
+            Some("same_folder_unchecked"),
             format!(
                 "cannot check that {local} and {remote} are the same folder: neither side can make a file there \
                  (remote: {remote_refusal}; local: {local_refusal})"
@@ -191,13 +242,16 @@ fn check_shell(target: &Target, os: Os, report: Report<'_>) {
     });
     match outcome {
         Ok(ExitStatus::Code(PROBE_EXIT_CODE)) => {
-            report(Level::Ok, format!("{name}: the shell {program} passes exit codes on"))
+            report(Level::Ok, None, format!("{name}: the shell {program} passes exit codes on"))
         }
         Ok(status) => report(
             Level::Fail,
+            Some("shell_exit_code"),
             format!("{name}: the shell {program} was asked to exit with {PROBE_EXIT_CODE} and ended with {status:?}"),
         ),
-        Err(error) => report(Level::Fail, format!("{name}: cannot run the shell {program}: {error}")),
+        Err(error) => {
+            report(Level::Fail, Some(error.reason()), format!("{name}: cannot run the shell {program}: {error}"))
+        }
     }
 }
 

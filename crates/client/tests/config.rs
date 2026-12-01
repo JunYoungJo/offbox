@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-use offbox_client::config::{Config, ConfigError, DEFAULT_KEPT_LOGS, Defaults, config_path};
+use offbox_client::config::{Config, ConfigError, DEFAULT_KEPT_LOGS, Defaults, Target, config_path};
 use offbox_shell::Shell;
 
 fn defaults() -> Defaults {
@@ -144,9 +144,23 @@ fn text_that_is_not_toml_is_an_error() {
 }
 
 #[test]
-fn a_file_without_targets_is_an_error() {
-    assert!(matches!(parse(""), Err(ConfigError::NoTargets)));
-    assert!(matches!(parse("[logs]\nkeep = 3\n"), Err(ConfigError::NoTargets)));
+fn a_file_without_targets_shares_nothing() {
+    assert!(parse("").unwrap().targets.is_empty());
+    assert!(parse("[logs]\nkeep = 3\n").unwrap().targets.is_empty());
+}
+
+#[test]
+fn a_host_alone_makes_a_target_without_folders_for_checking_the_connection() {
+    let target = Target::ssh_only("me@host", None, &defaults()).unwrap();
+    let config = parse(MINIMAL).unwrap();
+    assert_eq!(target.connect, config.target("box").unwrap().connect);
+    assert!(target.mounts.mounts().is_empty());
+
+    let elsewhere = Target::ssh_only("me@host", Some(r"D:\tools\offbox.exe"), &defaults()).unwrap();
+    assert_eq!(elsewhere.connect[elsewhere.connect.len() - 2..], words(&[r"D:\tools\offbox.exe", "serve"]));
+
+    let error = Target::ssh_only("-oProxyCommand=evil", None, &defaults()).unwrap_err();
+    assert!(error.to_string().contains("must not start with '-'"), "{error}");
 }
 
 #[test]

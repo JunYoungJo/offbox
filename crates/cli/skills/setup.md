@@ -1,6 +1,7 @@
 # Setting up offbox
 
-Done means: `offbox doctor` prints only `ok` lines for the target, and the skill is installed.
+Done means: `offbox doctor -t <name>` prints only `ok` lines, and `offbox install` reports every
+file as `installed` or `unchanged`.
 
 Go through the steps in order. Run the check of a step before going on, and fix the step when
 its check fails. A step marked **user** needs a person: ask the user to do it, and wait.
@@ -16,30 +17,35 @@ Ask the user for whatever is missing:
 ## Steps
 
 1. **offbox on this machine.** Check: `offbox --version`.
-2. **Login without a password (user).** Check: `ssh -o BatchMode=yes <host> exit` ends with
-   code 0. If not, the user sets up an ssh key for that host. Do not add options that skip the
-   host key check.
-3. **offbox on the remote machine.** Check: `ssh -o BatchMode=yes <host> offbox --version` prints
-   the version from step 1. If it is missing, ask the user, then see
-   `offbox skills get setup --ref install`.
-4. **The remote folder is shared (user; needs administrator rights there).** See
+2. **The remote machine answers, and runs the same offbox.** Check: `offbox doctor --ssh <host>`
+   prints one `ok` line. Otherwise act on the reason in its `FAIL[<reason>]` line:
+   - `connect_failed`: the login failed (user). The user sets up an ssh key for that host. Do not
+     add options that skip the host key check.
+   - `no_serve` or `version_mismatch`: offbox is missing on the remote machine, is not found
+     there, or is another version. Ask the user, then see `offbox skills get setup --ref install`.
+     When it is installed but not on the PATH, check again with `--remote-bin <its full path>`
+     and give the same option to `offbox target add` in step 5.
+   - `connect_program_missing`: there is no ssh client on this machine; tell the user.
+3. **The remote folder is shared (user; needs administrator rights there).** See
    `offbox skills get setup --ref sharing`.
-5. **The share is connected on this machine.** Same reference. The user enters any password.
-6. **Write the target into the configuration file.** `offbox --help` names the file. One target:
+4. **The share is connected on this machine.** Same reference. The user enters any password.
+5. **Write the target into the configuration file.**
+   `offbox target add <name> --ssh <host> --local <folder on this machine> --remote <the same folder on the remote machine>`.
+   It keeps what is already in the file. To change a target, `offbox target remove <name>` and
+   add it again.
+6. **Check everything.** `offbox doctor -t <name>`. Act on each `FAIL[<reason>]` line:
 
-   ```toml
-   [targets.<name>]
-   ssh = "<host>"
+   | Reason | What to do |
+   |---|---|
+   | `connect_failed`, `no_serve`, `version_mismatch` | Step 2. |
+   | `local_root_missing` | Step 4: the share is not connected at the local folder. |
+   | `remote_folder_missing` | Step 5 with the right remote folder, or step 3. |
+   | `not_same_folder` | Step 5: the two folders given are not one folder. |
+   | anything else | Tell the user the line. |
 
-   [[targets.<name>.mounts]]
-   local = '<folder on this machine>'
-   remote = '<the same folder on the remote machine>'
-   ```
-
-   Keep what is already in the file.
-7. **Check everything.** `offbox doctor -t <name>`. Every line must start with `ok`. A `FAIL`
-   line says what is wrong; go back to the step it belongs to.
-8. **Install the skill.** `offbox skills install`.
+   A `warn[<reason>]` line still works; tell the user what it says.
+7. **Install the skill and the rule.** `offbox install`. When they are installed already, every
+   line says `unchanged`.
 
 ## Agents that run commands in a sandbox
 

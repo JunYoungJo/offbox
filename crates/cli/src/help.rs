@@ -36,11 +36,28 @@ Exit codes:
 
 For agents:
   'offbox where' tells whether the current folder is shared, without connecting.
-  'offbox skills get use' prints the guide for running commands; 'offbox skills install'
-  installs the skill that points Claude Code, Codex and other agents to it.
+  'offbox skills get use' prints the guide for running commands. 'offbox install' installs
+  the skill that points Claude Code, Codex and other agents to it, and a short rule in their
+  instruction files; see 'offbox install --help'.
 
 Configuration:
-  OFFBOX_CONFIG, or ~/.config/offbox/config.toml (%APPDATA%\\offbox\\config.toml on Windows).";
+  OFFBOX_CONFIG, or ~/.config/offbox/config.toml (%APPDATA%\\offbox\\config.toml on Windows).
+  'offbox target add' writes a target into it and keeps the rest of the file; 'offbox doctor
+  --ssh <HOST>' checks a host before it is written down.";
+
+pub(crate) const INSTALL_AFTER_HELP: &str = "\
+What is written:
+  The skill, for Claude Code and for Codex and other agents:
+    ~/.claude/skills/offbox/SKILL.md and ~/.agents/skills/offbox/SKILL.md
+  A short rule that has agents run 'offbox where' before they build, test or run a program,
+  between a '<!-- offbox:rule:start -->' and a '<!-- offbox:rule:end -->' line, added to:
+    ~/.claude/CLAUDE.md, and AGENTS.md in Codex's folder (CODEX_HOME, or ~/.codex)
+  With --project, the same below the current folder: .claude/skills, .agents/skills,
+  CLAUDE.md and AGENTS.md.
+
+Installing again replaces what offbox wrote before and keeps everything else. A skill file
+that offbox did not write is replaced only with --force. The agents' permission settings and
+hooks are not touched.";
 
 pub(crate) const RUN_AFTER_HELP: &str = "\
 Two ways to give the command:

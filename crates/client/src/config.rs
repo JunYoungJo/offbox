@@ -75,8 +75,6 @@ pub enum ConfigError {
     Read { path: PathBuf, source: io::Error },
     #[error("the configuration file is not valid: {0}")]
     Syntax(String),
-    #[error("the configuration file defines no target; add a [targets.<name>] section")]
-    NoTargets,
     #[error("target '{target}': {problem}")]
     Target { target: String, problem: String },
 }
@@ -150,11 +148,10 @@ impl Defaults {
 }
 
 impl Config {
+    /// A file without targets is valid: no folder is shared, as after the last target was
+    /// removed.
     pub fn parse(text: &str, defaults: &Defaults) -> Result<Config, ConfigError> {
         let raw: RawConfig = toml::from_str(text).map_err(|error| ConfigError::Syntax(error.to_string()))?;
-        if raw.targets.is_empty() {
-            return Err(ConfigError::NoTargets);
-        }
         let mut targets = Vec::new();
         for (name, raw_target) in raw.targets {
             let target = build_target(&name, raw_target, defaults)
@@ -172,6 +169,19 @@ impl Config {
 
     pub fn target(&self, name: &str) -> Option<&Target> {
         self.targets.iter().find(|target| target.name == name)
+    }
+}
+
+impl Target {
+    /// A target that reaches `host` with ssh and shares no folder: enough to check the
+    /// connection and the remote offbox before the target is written into the file.
+    /// `remote_bin` is the remote program when it is not found on the remote PATH.
+    pub fn ssh_only(host: &str, remote_bin: Option<&str>, defaults: &Defaults) -> Result<Target, ConfigError> {
+        let problem = |problem: String| ConfigError::Target { target: host.to_string(), problem };
+        let remote_bin = remote_bin.map(str::to_string);
+        let connect = ssh_command(host.to_string(), None, remote_bin, defaults).map_err(problem)?;
+        let mounts = MountTable::new(Vec::new()).map_err(|error| problem(error.to_string()))?;
+        Ok(Target { name: host.to_string(), connect, mounts, shell: None, env: BTreeMap::new() })
     }
 }
 
@@ -199,17 +209,7 @@ fn build_target(name: &str, raw: RawTarget, defaults: &Defaults) -> Result<Targe
     let connect = match (raw.ssh, raw.connect) {
         (Some(_), Some(_)) => return Err("give either ssh or connect, not both".to_string()),
         (None, None) => return Err("give ssh (a host to reach with ssh) or connect (a command)".to_string()),
-        (Some(host), None) => {
-            if host.starts_with('-') {
-                return Err(format!("the ssh host '{host}' must not start with '-'"));
-            }
-            let mut command = vec![raw.ssh_program.unwrap_or_else(|| defaults.ssh_program.clone())];
-            command.extend(SSH_OPTIONS.iter().map(|option| (*option).to_string()));
-            command.push(host);
-            command.push(raw.remote_bin.unwrap_or_else(|| DEFAULT_REMOTE_BIN.to_string()));
-            command.push("serve".to_string());
-            command
-        }
+        (Some(host), None) => ssh_command(host, raw.ssh_program, raw.remote_bin, defaults)?,
         (None, Some(command)) => {
             if raw.ssh_program.is_some() || raw.remote_bin.is_some() {
                 return Err("remote_bin and ssh_program only apply together with ssh".to_string());
@@ -233,6 +233,24 @@ fn build_target(name: &str, raw: RawTarget, defaults: &Defaults) -> Result<Targe
     let mounts = MountTable::new(mounts).map_err(|error| error.to_string())?;
 
     Ok(Target { name: name.to_string(), connect, mounts, shell, env: raw.env })
+}
+
+/// The command that starts `offbox serve` on `host` through ssh.
+fn ssh_command(
+    host: String,
+    ssh_program: Option<String>,
+    remote_bin: Option<String>,
+    defaults: &Defaults,
+) -> Result<Vec<String>, String> {
+    if host.starts_with('-') {
+        return Err(format!("the ssh host '{host}' must not start with '-'"));
+    }
+    let mut command = vec![ssh_program.unwrap_or_else(|| defaults.ssh_program.clone())];
+    command.extend(SSH_OPTIONS.iter().map(|option| (*option).to_string()));
+    command.push(host);
+    command.push(remote_bin.unwrap_or_else(|| DEFAULT_REMOTE_BIN.to_string()));
+    command.push("serve".to_string());
+    Ok(command)
 }
 
 fn build_shell(raw: RawShell) -> Result<Shell, String> {

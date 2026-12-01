@@ -34,7 +34,8 @@ pub enum ClientError {
     #[error(
         "target '{target}': offbox serve did not start on the remote side{detail}. \
          Is offbox installed there and on the PATH of a non-interactive session? \
-         If not, give its full path as remote_bin"
+         If not, give its full path: remote_bin in the target, or --remote-bin for 'offbox doctor --ssh' \
+         and 'offbox target add'"
     )]
     NoServe { target: String, detail: String },
     #[error(
@@ -133,7 +134,6 @@ mod tests {
             (ConfigError::Read { path: PathBuf::from("c"), source: missing() }.into(), "config_missing"),
             (ConfigError::Read { path: PathBuf::from("c"), source: denied() }.into(), "config_invalid"),
             (ConfigError::Syntax(String::new()).into(), "config_invalid"),
-            (ConfigError::NoTargets.into(), "config_invalid"),
             (ConfigError::Target { target: target(), problem: String::new() }.into(), "config_invalid"),
             (SelectError::UnknownTarget { name: target(), known: Vec::new() }.into(), "unknown_target"),
             (SelectError::NotMounted { path: String::new(), roots: Vec::new() }.into(), "not_mounted"),

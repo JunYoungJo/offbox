@@ -6,7 +6,9 @@
 #![forbid(unsafe_code)]
 
 mod args;
+mod files;
 mod help;
+mod install;
 mod skills;
 mod status;
 
@@ -16,15 +18,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
-use offbox_client::config::{Config, Defaults, config_path};
-use offbox_client::doctor::{Level, doctor};
+use offbox_client::config::{Config, ConfigError, Defaults, Target, config_path};
+use offbox_client::doctor::{Finding, Level, doctor, doctor_connection};
+use offbox_client::edit::{EditError, NewTarget, add_target, remove_target};
 use offbox_client::run::{CommandLine, RunRequest, run};
 use offbox_client::select::SelectError;
 use offbox_client::{Cancel, ClientError, convert, logs};
 use offbox_server::{End, Options, serve};
 
-use crate::args::{Cli, Cmd, DoctorArgs, PathArgs, RunArgs, ServeArgs, SkillsCmd, WhereArgs};
-use crate::skills::InstallError;
+use crate::args::{Cli, Cmd, DoctorArgs, PathArgs, RunArgs, ServeArgs, SkillsCmd, TargetCmd, WhereArgs};
+use crate::install::{InstallError, Places};
 use crate::status::{CANCELLED, FAILURE};
 
 /// The exit code of `where` for a folder that is not shared: an answer, not a failure.
@@ -48,7 +51,12 @@ fn main() {
         Cmd::Where(args) => locate(&args),
         Cmd::Path(args) => convert_paths(&args),
         Cmd::Doctor(args) => check_targets(&args),
+        Cmd::Target(command) => target_command(command),
         Cmd::Skills(command) => skills_command(command),
+        Cmd::Install(args) => {
+            report_install(places(args.project).and_then(|places| install::install(&places, args.force)))
+        }
+        Cmd::Uninstall(args) => report_install(places(args.project).and_then(|places| install::uninstall(&places))),
         Cmd::Serve(args) => serve_client(&args),
     };
     std::process::exit(code);
@@ -69,13 +77,27 @@ fn environment(name: &str) -> Option<String> {
     std::env::var(name).ok()
 }
 
+const NO_CONFIG_LOCATION: &str = "cannot tell where the configuration file is; set OFFBOX_CONFIG to its path";
+
 /// Reads the configuration file, or reports why it cannot be read and returns the exit code.
 fn load_config() -> Result<Config, i32> {
     let Some(path) = config_path(environment, cfg!(windows)) else {
-        let message = "cannot tell where the configuration file is; set OFFBOX_CONFIG to its path";
-        return Err(fail("config_missing", message));
+        return Err(fail("config_missing", NO_CONFIG_LOCATION));
     };
     Config::load(&path, &Defaults::detect()).map_err(|error| fail_with(&error.into()))
+}
+
+/// Like `load_config`, but a configuration file that does not exist is `None`: offbox is not
+/// set up on this machine, so no folder is shared.
+fn load_config_if_set_up() -> Result<Option<Config>, i32> {
+    let Some(path) = config_path(environment, cfg!(windows)) else {
+        return Err(fail("config_missing", NO_CONFIG_LOCATION));
+    };
+    match Config::load(&path, &Defaults::detect()) {
+        Ok(config) => Ok(Some(config)),
+        Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(fail_with(&error.into())),
+    }
 }
 
 fn run_command(args: RunArgs) -> i32 {
@@ -152,8 +174,18 @@ fn read_script(file: &str) -> io::Result<String> {
 }
 
 fn locate(args: &WhereArgs) -> i32 {
-    let config = match load_config() {
-        Ok(config) => config,
+    let config = match load_config_if_set_up() {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            let path = match &args.dir {
+                Some(dir) => dir.clone(),
+                None => match std::env::current_dir() {
+                    Ok(dir) => dir.display().to_string(),
+                    Err(error) => return fail_with(&ClientError::CurrentDir(error)),
+                },
+            };
+            return report_not_shared(args.json, &path, &[]);
+        }
         Err(code) => return code,
     };
     match convert::locate(&config, args.target.as_deref(), args.dir.as_deref()) {
@@ -174,15 +206,20 @@ fn locate(args: &WhereArgs) -> i32 {
             0
         }
         Err(ClientError::Select(SelectError::NotMounted { path, roots })) => {
-            if args.json {
-                println!("{}", serde_json::json!({ "shared": false, "path": path, "local_roots": roots }));
-            } else {
-                println!("shared: no\npath: {path}\nlocal roots: {}", roots.join(", "));
-            }
-            NOT_SHARED
+            report_not_shared(args.json, &path, &roots)
         }
         Err(error) => fail_with(&error),
     }
+}
+
+fn report_not_shared(json: bool, path: &str, roots: &[String]) -> i32 {
+    if json {
+        println!("{}", serde_json::json!({ "shared": false, "path": path, "local_roots": roots }));
+    } else {
+        let roots = if roots.is_empty() { "none".to_string() } else { roots.join(", ") };
+        println!("shared: no\npath: {path}\nlocal roots: {roots}");
+    }
+    NOT_SHARED
 }
 
 fn convert_paths(args: &PathArgs) -> i32 {
@@ -204,28 +241,133 @@ fn convert_paths(args: &PathArgs) -> i32 {
     0
 }
 
+/// Prints each finding as it is made, or all of them as one JSON object at the end. Exits
+/// with 1 when any finding is a failure.
 fn check_targets(args: &DoctorArgs) -> i32 {
-    let config = match load_config() {
-        Ok(config) => config,
+    let mut findings = Vec::new();
+    let checked = {
+        let mut report = |finding: Finding| {
+            if !args.json {
+                println!("{}", finding_line(&finding));
+            }
+            findings.push(finding);
+        };
+        match &args.ssh {
+            Some(host) => match Target::ssh_only(host, args.remote_bin.as_deref(), &Defaults::detect()) {
+                Ok(target) => {
+                    doctor_connection(&target, &mut report);
+                    Ok(())
+                }
+                Err(error) => return fail("usage", error),
+            },
+            None => match load_config() {
+                Ok(config) => doctor(&config, args.target.as_deref(), &mut report),
+                Err(code) => return code,
+            },
+        }
+    };
+    if let Err(error) = checked {
+        return fail_with(&error);
+    }
+    if args.json {
+        let findings: Vec<serde_json::Value> = findings.iter().map(finding_json).collect();
+        println!("{}", serde_json::json!({ "findings": findings }));
+    }
+    if findings.iter().any(|finding| finding.level == Level::Fail) { 1 } else { 0 }
+}
+
+/// `ok   <text>`, or the level with its reason in brackets, the way failures of offbox itself
+/// are written: `FAIL[not_same_folder] <text>`.
+fn finding_line(finding: &Finding) -> String {
+    match finding.level {
+        Level::Ok => format!("ok   {}", finding.text),
+        Level::Warn => format!("warn[{}] {}", finding.reason.unwrap_or("warning"), finding.text),
+        Level::Fail => format!("FAIL[{}] {}", finding.reason.unwrap_or("failed"), finding.text),
+    }
+}
+
+fn finding_json(finding: &Finding) -> serde_json::Value {
+    let level = match finding.level {
+        Level::Ok => "ok",
+        Level::Warn => "warn",
+        Level::Fail => "fail",
+    };
+    let target = (!finding.target.is_empty()).then_some(&finding.target);
+    serde_json::json!({ "target": target, "level": level, "reason": finding.reason, "text": finding.text })
+}
+
+fn target_command(command: TargetCmd) -> i32 {
+    match command {
+        TargetCmd::Add(args) => {
+            let new = NewTarget {
+                name: args.name,
+                ssh: args.ssh,
+                local: args.local,
+                remote: args.remote,
+                shell: args.shell,
+                remote_bin: args.remote_bin,
+            };
+            let done = format!("added target '{}' to", new.name);
+            edit_config(|text| add_target(text, &new, &Defaults::detect()), &done)
+        }
+        TargetCmd::Remove { name } => {
+            edit_config(|text| remove_target(text, &name), &format!("removed target '{name}' from"))
+        }
+        TargetCmd::List { json } => list_targets(json),
+    }
+}
+
+/// Reads the configuration file (none yet is an empty one), changes it with `edit`, and
+/// writes it back. Nothing is written when `edit` fails.
+fn edit_config(edit: impl FnOnce(&str) -> Result<String, EditError>, done: &str) -> i32 {
+    let Some(path) = config_path(environment, cfg!(windows)) else {
+        return fail("config_missing", NO_CONFIG_LOCATION);
+    };
+    let text = match files::read_if_present(&path) {
+        Ok(text) => text.unwrap_or_default(),
+        Err(error) => return fail("local_io", format!("{}: {error}", path.display())),
+    };
+    let written = match edit(&text) {
+        Ok(written) => written,
+        Err(error) => return fail(error.reason(), error),
+    };
+    if let Err(error) = files::write_file(&path, &written) {
+        return fail("local_io", format!("{}: {error}", path.display()));
+    }
+    println!("{done} {}", path.display());
+    0
+}
+
+fn list_targets(json: bool) -> i32 {
+    let targets = match load_config_if_set_up() {
+        Ok(config) => config.map(|config| config.targets).unwrap_or_default(),
         Err(code) => return code,
     };
-    let mut failures = 0;
-    let checked = doctor(&config, args.target.as_deref(), &mut |finding| {
-        let label = match finding.level {
-            Level::Ok => "ok  ",
-            Level::Warn => "warn",
-            Level::Fail => {
-                failures += 1;
-                "FAIL"
-            }
-        };
-        println!("{label} {}", finding.text);
-    });
-    match checked {
-        Err(error) => fail_with(&error),
-        Ok(()) if failures > 0 => 1,
-        Ok(()) => 0,
+    if json {
+        let listed: Vec<serde_json::Value> = targets
+            .iter()
+            .map(|target| {
+                let mounts: Vec<serde_json::Value> = target
+                    .mounts
+                    .mounts()
+                    .iter()
+                    .map(|mount| serde_json::json!({ "local": mount.local_root(), "remote": mount.remote_root() }))
+                    .collect();
+                let shell = target.shell.as_ref().map(|shell| shell.program().to_string());
+                serde_json::json!({ "name": target.name, "connect": target.connect, "shell": shell, "mounts": mounts })
+            })
+            .collect();
+        println!("{}", serde_json::Value::Array(listed));
+        return 0;
     }
+    for target in &targets {
+        println!("{}", target.name);
+        println!("  connect: {}", target.connect.join(" "));
+        for mount in target.mounts.mounts() {
+            println!("  {} -> {}", mount.local_root(), mount.remote_root());
+        }
+    }
+    0
 }
 
 fn skills_command(command: SkillsCmd) -> i32 {
@@ -243,28 +385,26 @@ fn skills_command(command: SkillsCmd) -> i32 {
             }
             Err(message) => fail("unknown_skill", message),
         },
-        SkillsCmd::Install { project, force } => {
-            report_skill_files(skill_base(project).and_then(|base| skills::install(&skills::skill_files(&base), force)))
-        }
-        SkillsCmd::Uninstall { project } => {
-            report_skill_files(skill_base(project).and_then(|base| skills::uninstall(&skills::skill_files(&base))))
-        }
     }
 }
 
-/// The folder below which the skill folders are: the current folder for a project, otherwise
-/// the home folder.
-fn skill_base(project: bool) -> Result<PathBuf, InstallError> {
-    let missing = |what: &str| InstallError::Io { path: PathBuf::from(what), source: io::ErrorKind::NotFound.into() };
+/// Where `install` writes: below the current folder for a project, otherwise in the home
+/// folder and in Codex's folder.
+fn places(project: bool) -> Result<Places, InstallError> {
     if project {
-        std::env::current_dir().map_err(|source| InstallError::Io { path: PathBuf::from("."), source })
-    } else {
-        let home = environment("HOME").or_else(|| environment("USERPROFILE")).filter(|home| !home.is_empty());
-        home.map(PathBuf::from).ok_or_else(|| missing("the home folder (HOME is not set)"))
+        let dir = std::env::current_dir().map_err(|source| InstallError::Io { path: PathBuf::from("."), source })?;
+        return Ok(Places::project(&dir));
     }
+    let home = environment("HOME").or_else(|| environment("USERPROFILE")).filter(|home| !home.is_empty());
+    let Some(home) = home.map(PathBuf::from) else {
+        let path = PathBuf::from("the home folder (HOME is not set)");
+        return Err(InstallError::Io { path, source: io::ErrorKind::NotFound.into() });
+    };
+    let codex_home = environment("CODEX_HOME").filter(|path| !path.is_empty()).map(PathBuf::from);
+    Ok(Places::home(&home, codex_home))
 }
 
-fn report_skill_files(result: Result<Vec<String>, InstallError>) -> i32 {
+fn report_install(result: Result<Vec<String>, InstallError>) -> i32 {
     match result {
         Ok(lines) => {
             for line in lines {
@@ -273,6 +413,7 @@ fn report_skill_files(result: Result<Vec<String>, InstallError>) -> i32 {
             0
         }
         Err(error @ InstallError::Conflict { .. }) => fail("skill_conflict", error),
+        Err(error @ InstallError::BrokenRule { .. }) => fail("rule_conflict", error),
         Err(error @ InstallError::Io { .. }) => fail("local_io", error),
     }
 }

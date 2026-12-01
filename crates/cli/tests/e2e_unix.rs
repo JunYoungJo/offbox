@@ -289,7 +289,10 @@ fn doctor_fails_when_the_two_roots_are_different_folders() {
     let output = world.run(&["doctor"]);
     let report = stdout(&output);
     assert_eq!(output.status.code(), Some(1), "{report}");
-    assert!(report.lines().any(|line| line.starts_with("FAIL") && line.contains("not the same folder")), "{report}");
+    assert!(
+        report.lines().any(|line| line.starts_with("FAIL[not_same_folder] ") && line.contains("not the same folder")),
+        "{report}"
+    );
     assert!(std::fs::read_dir(&other).unwrap().next().is_none(), "doctor must remove its test file");
 }
 
@@ -301,9 +304,47 @@ fn doctor_fails_when_the_remote_side_does_not_answer() {
     let report = stdout(&output);
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(
-        report.lines().any(|line| line.starts_with("FAIL") && line.contains("offbox serve did not start")),
+        report.lines().any(|line| line.starts_with("FAIL[no_serve] ") && line.contains("offbox serve did not start")),
         "{report}"
     );
+}
+
+#[test]
+fn doctor_fails_when_the_local_root_is_missing() {
+    let world = World::new();
+    let missing = world.root.join("not-connected");
+    world.write_config(
+        &world.target("here", &world.link).replace(&world.real.display().to_string(), &missing.display().to_string()),
+    );
+    let output = world.run(&["doctor"]);
+    let report = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(report.lines().any(|line| line.starts_with("FAIL[local_root_missing] ")), "{report}");
+}
+
+#[test]
+fn doctor_can_answer_as_json() {
+    let world = World::new();
+    let output = world.run(&["doctor", "--json"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+    let answer: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let findings = answer["findings"].as_array().unwrap();
+    assert!(!findings.is_empty());
+    for finding in findings {
+        assert_eq!(finding["target"], "here", "{finding}");
+        assert_eq!(finding["level"], "ok", "{finding}");
+        assert_eq!(finding["reason"], serde_json::Value::Null, "{finding}");
+    }
+
+    let other = world.root.join("other");
+    std::fs::create_dir(&other).unwrap();
+    world.write_config(&world.target("here", &other));
+    let failing = world.run(&["doctor", "--json"]);
+    assert_eq!(failing.status.code(), Some(1), "{}", stdout(&failing));
+    let answer: serde_json::Value = serde_json::from_str(&stdout(&failing)).unwrap();
+    let reasons: Vec<&str> =
+        answer["findings"].as_array().unwrap().iter().filter_map(|f| f["reason"].as_str()).collect();
+    assert_eq!(reasons, ["not_same_folder"]);
 }
 
 #[test]

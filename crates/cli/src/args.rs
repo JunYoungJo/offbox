@@ -28,9 +28,17 @@ pub(crate) enum Cmd {
     Path(PathArgs),
     /// Check that the targets are set up and reachable
     Doctor(DoctorArgs),
-    /// Print the guides for agents, or install the skill that points agents to them
+    /// Write targets into the configuration file, remove them, or list them
+    #[command(subcommand)]
+    Target(TargetCmd),
+    /// Print the guides for agents
     #[command(subcommand)]
     Skills(SkillsCmd),
+    /// Install the skill and the rule that send agents to offbox in shared folders
+    #[command(after_help = help::INSTALL_AFTER_HELP)]
+    Install(InstallArgs),
+    /// Remove what 'offbox install' wrote
+    Uninstall(UninstallArgs),
     /// The remote side; started by a target's connect command, not by hand
     Serve(ServeArgs),
 }
@@ -83,8 +91,65 @@ pub(crate) struct PathArgs {
 #[derive(Args)]
 pub(crate) struct DoctorArgs {
     /// Check only this target
-    #[arg(short = 't', long, value_name = "TARGET")]
+    #[arg(short = 't', long, value_name = "TARGET", conflicts_with = "ssh")]
     pub(crate) target: Option<String>,
+
+    /// Check a host that is not in the configuration file yet: the ssh login and its offbox
+    #[arg(long, value_name = "HOST")]
+    pub(crate) ssh: Option<String>,
+
+    /// With --ssh: the full path of offbox on that host, when a non-interactive session does
+    /// not find it on the PATH
+    #[arg(long, value_name = "PATH", requires = "ssh")]
+    pub(crate) remote_bin: Option<String>,
+
+    /// Print the findings as one JSON object
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum TargetCmd {
+    /// Write a target reached with ssh, with one shared folder, into the configuration file
+    Add(TargetAddArgs),
+    /// Remove a target from the configuration file
+    Remove {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
+    /// List the targets and their shared folders
+    List {
+        /// Print the targets as one JSON array
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Args)]
+pub(crate) struct TargetAddArgs {
+    #[arg(value_name = "NAME")]
+    pub(crate) name: String,
+
+    /// The remote machine: a Host from the ssh configuration, or user@host
+    #[arg(long, value_name = "HOST")]
+    pub(crate) ssh: String,
+
+    /// The shared folder as this machine sees it
+    #[arg(long, value_name = "DIR")]
+    pub(crate) local: String,
+
+    /// The same folder as the remote machine sees it
+    #[arg(long, value_name = "DIR")]
+    pub(crate) remote: String,
+
+    /// The shell for code given with -c (default: powershell on a Windows target, sh on others)
+    #[arg(long, value_name = "SHELL")]
+    pub(crate) shell: Option<String>,
+
+    /// The full path of offbox on the remote machine, when a non-interactive session does not
+    /// find it on the PATH
+    #[arg(long, value_name = "PATH")]
+    pub(crate) remote_bin: Option<String>,
 }
 
 #[derive(Args)]
@@ -114,21 +179,24 @@ pub(crate) enum SkillsCmd {
         #[arg(long = "ref", value_name = "REFERENCE")]
         reference: Option<String>,
     },
-    /// Install the skill for Claude Code (.claude/skills) and for other agents (.agents/skills)
-    Install {
-        /// Install into the current folder instead of the home folder
-        #[arg(long)]
-        project: bool,
-        /// Replace a skill file that offbox did not write
-        #[arg(long)]
-        force: bool,
-    },
-    /// Remove the skill files that offbox installed
-    Uninstall {
-        /// Remove from the current folder instead of the home folder
-        #[arg(long)]
-        project: bool,
-    },
+}
+
+#[derive(Args)]
+pub(crate) struct InstallArgs {
+    /// Install into the current folder instead of the home folder
+    #[arg(long)]
+    pub(crate) project: bool,
+
+    /// Replace a skill file that offbox did not write
+    #[arg(long)]
+    pub(crate) force: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct UninstallArgs {
+    /// Remove from the current folder instead of the home folder
+    #[arg(long)]
+    pub(crate) project: bool,
 }
 
 #[derive(Args)]
