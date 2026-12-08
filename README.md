@@ -229,9 +229,9 @@ After a command that ran, the last line on stderr is `offbox: exit <code> after 
 | --- | --- | --- |
 | macOS | All automated tests on a development machine, including the tests that go through a real `sshd`; trial runs with Claude Code and Codex | A remote machine other than the local one; a real network share |
 | Linux | All automated tests on GitHub Actions (`ubuntu-latest`), including the tests that go through a real `sshd` | A real network share; agents |
-| Windows | All automated tests on GitHub Actions (`windows-latest`): Job Objects ending a process tree, program lookup for `.cmd` files, PowerShell scripts with their exit code and UTF-8 output, `doctor` | A Windows machine as the ssh remote (OpenSSH server); the Git Bash script; agents |
+| Windows | All automated tests on GitHub Actions (`windows-latest`): Job Objects ending a process tree, program lookup for `.cmd` files, PowerShell scripts with their exit code and UTF-8 output, `doctor`. Use between two Windows machines: a Windows remote, an SMB share mapped to a drive letter, Claude Code and Codex | The Git Bash script |
 
-Every test so far ran with both sides on one machine. Combinations of different systems (for example a Windows machine with a macOS remote) are covered only by the path conversion tests, and no run has gone through a real network share.
+Every automated test runs with both sides on one machine. Use across two machines is checked only between two Windows machines. Combinations of different systems (for example a Windows machine with a macOS remote) are covered only by the path conversion tests.
 
 ## Development
 

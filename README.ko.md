@@ -229,9 +229,9 @@ offbox skills get setup           # 새 장비 쌍을 설정하는 단계별 절
 | --- | --- | --- |
 | macOS | 개발 PC에서 자동 테스트 전체(실제 `sshd`를 거치는 테스트 포함), Claude Code와 Codex 시험 실행 | 로컬이 아닌 원격 장비, 실제 네트워크 공유 |
 | Linux | GitHub Actions(`ubuntu-latest`)에서 자동 테스트 전체(실제 `sshd`를 거치는 테스트 포함) | 실제 네트워크 공유, 에이전트 |
-| Windows | GitHub Actions(`windows-latest`)에서 자동 테스트 전체: Job Object로 프로세스 트리 종료, `.cmd` 파일 탐색, PowerShell 스크립트의 종료 코드와 UTF-8 출력, `doctor` | Windows를 ssh 원격으로 쓰는 경우(OpenSSH 서버), Git Bash 스크립트, 에이전트 |
+| Windows | GitHub Actions(`windows-latest`)에서 자동 테스트 전체: Job Object로 프로세스 트리 종료, `.cmd` 파일 탐색, PowerShell 스크립트의 종료 코드와 UTF-8 출력, `doctor`. Windows PC 두 대 사이의 사용: Windows 원격, 드라이브 문자로 연결한 SMB 공유, Claude Code와 Codex | Git Bash 스크립트 |
 
-지금까지의 테스트는 모두 양쪽이 한 장비에 있는 상태로 실행했습니다. OS가 다른 조합(예: Windows PC와 macOS 원격)은 경로 변환 테스트로만 확인했고, 실제 네트워크 공유를 거친 실행은 없습니다.
+자동 테스트는 모두 양쪽이 한 장비에 있는 상태로 실행합니다. 장비 두 대 사이의 사용은 Windows PC 두 대 조합에서만 확인했습니다. OS가 다른 조합(예: Windows PC와 macOS 원격)은 경로 변환 테스트로만 확인했습니다.
 
 ## 개발
 
