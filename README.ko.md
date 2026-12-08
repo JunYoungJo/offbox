@@ -10,6 +10,7 @@
 [시작하기](#시작하기) · [에이전트 연동](#에이전트-연동) · [동작 방식](#동작-방식) · [플랫폼별 확인 상태](#플랫폼별-확인-상태) · [English](README.md)
 
 ![Status](https://img.shields.io/badge/status-in%20development-c0851a)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey)
 ![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex-5a67d8)
@@ -34,7 +35,7 @@ offbox: exit 2 after 1s; log: /Users/me/Library/Logs/offbox/20261130-055019-9190
 offbox는 두 장비가 같은 소스 폴더를 보고 있는 구성을 위한 도구입니다. 에이전트는 파일을 로컬에서 읽고 고치고, offbox는 명령을 원격에서 실행해 그 결과를 쓸 수 있는 형태로 돌려줍니다.
 
 - **에이전트는 내 PC에 남습니다** — 에이전트를 원격에 설치하지 않고, API 키도 원격에 두지 않습니다. 명령만 넘어갑니다.
-- **에이전트가 바로 쓸 수 있는 결과** — 출력의 경로는 로컬 경로이고, 종료 코드는 원격 명령의 것이며, offbox 자체의 실패에는 고정된 이유 값이 붙습니다.
+- **에이전트가 바로 쓸 수 있는 결과** — 출력의 경로는 로컬 경로이고, 종료 코드는 원격 명령의 것이며, offbox 자체의 실패에는 고정된 이유 값이 붙습니다([종료 코드](#종료-코드)).
 - **남는 것이 없습니다** — 명령이 끝나거나, 취소되거나, 연결이 끊기면 그 명령이 원격에서 시작한 프로세스를 모두 종료합니다.
 
 ## 기능
@@ -42,11 +43,10 @@ offbox는 두 장비가 같은 소스 폴더를 보고 있는 구성을 위한 �
 - **대응하는 폴더에서 실행** — `offbox run`은 현재 폴더와 같은 폴더인 원격 폴더에서 명령을 시작합니다. `-C <폴더>`로 다른 폴더를 지정합니다.
 - **인자가 그대로 전달** — `offbox run git commit -m "a b"`는 단어 하나를 인자 하나로 넘깁니다. 셸 코드는 명시적으로 씁니다: `offbox run -c 'make && ./run-tests'`.
 - **양방향 경로 변환** — 명령 안의 로컬 경로는 원격 경로로, 출력 안의 원격 경로는 로컬 경로로 바꿉니다. Windows 형식과 POSIX 형식도 서로 변환합니다.
-- **뜻이 하나인 종료 코드** — 원격 명령의 종료 코드를 그대로 돌려줍니다. `125`는 offbox 자체의 실패이고, `offbox: error[<이유>]: <내용>` 줄이 함께 나옵니다.
-- **프로세스 트리 전체 종료** — Unix에서는 프로세스 그룹, Windows에서는 Job Object가 명령이 시작한 것을 모두 묶습니다. 취소, 연결 끊김, 내 PC로부터 20초간 신호 없음 중 하나가 생기면 전부 종료합니다.
+- **명령마다 프로세스 트리 하나** — Unix에서는 프로세스 그룹, Windows에서는 Job Object가 명령이 시작한 것을 모두 묶으므로 한 번에 전부 종료합니다. 내 PC에서 20초간 신호가 없으면 연결이 끊긴 것으로 봅니다.
 - **전체 출력 로그** — stderr 마지막 줄이 로그 파일을 알려 줍니다. 에이전트의 도구가 잘라 낸 부분을 다시 읽을 수 있습니다.
 - **닿을 수 있는 곳이면 어디든** — target은 "저쪽에서 `offbox serve`를 시작하는 명령"입니다. 기본은 `ssh`이고, 컨테이너는 `docker exec -i`처럼 표준 입출력을 이어 주는 명령이면 됩니다.
-- **에이전트용 스킬과 규칙** — `offbox install`이 Claude Code용과 Codex 등 다른 에이전트용으로 짧은 스킬을 설치하고, 두 에이전트의 지시 파일에 빌드 전에 `offbox where`로 확인하라는 짧은 규칙을 넣습니다. 안내문 본문은 설치된 프로그램이 출력하므로 항상 설치된 버전과 일치합니다.
+- **에이전트용 스킬과 규칙** — `offbox install`이 Claude Code, Codex 등 에이전트에 짧은 스킬과 규칙을 설치해, 빌드 전에 `offbox where`로 확인하게 합니다. 자세한 내용은 [에이전트 연동](#에이전트-연동)에 있습니다.
 - **`offbox where`** — 폴더가 공유되어 있는지, 어느 target에 속하는지를 접속하지 않고 알려 줍니다.
 - **`offbox doctor`** — 접속, 각 mount의 양쪽 루트, 두 루트가 실제로 같은 폴더인지, 셸이 종료 코드를 돌려주는지를 확인합니다.
 - **에이전트의 샌드박스 안에서도 동작** — 네트워크가 막힌 경우를 설치 누락이 아니라 `connect_failed`로 알리고, 기본 로그 폴더에 쓸 수 없으면 임시 폴더에 로그를 남깁니다.
@@ -79,15 +79,17 @@ offbox는 초기 단계입니다. 아직 배포된 빌드가 없으므로 소스
 
 ### 설치
 
-**양쪽** 장비에서, 이 저장소를 받은 폴더에서 실행합니다.
+**양쪽** 장비에서 실행합니다.
 
 ```sh
-cargo install --path crates/cli
+cargo install --locked --git https://github.com/JunYoungJo/offbox offbox
 ```
+
+이 저장소를 받은 폴더에서는 `cargo install --path crates/cli`로 같은 프로그램을 설치합니다.
 
 원격 장비는 비대화형 세션에서 `offbox`를 찾을 수 있어야 합니다. 찾지 못하면 설정의 `remote_bin`에 전체 경로를 적습니다.
 
-Windows에서 Git Bash를 쓰면 `packaging/windows/offbox`를 `offbox.exe` 옆에 복사합니다. Git Bash는 Windows 프로그램을 시작하기 전에 `/c` 같은 인자를 바꾸는데, 이 스크립트가 그 동작을 끕니다.
+Windows에서 Git Bash를 쓰면 [`packaging/windows/offbox`](packaging/windows/offbox)를 `offbox.exe` 옆에 복사합니다. Git Bash는 Windows 프로그램을 시작하기 전에 `/c` 같은 인자를 바꾸는데, 이 스크립트가 그 동작을 끕니다.
 
 ### 설정
 
@@ -172,7 +174,7 @@ offbox uninstall            # offbox install이 쓴 것을 지움
 | 스킬 | `~/.claude/skills/offbox/SKILL.md` | `~/.agents/skills/offbox/SKILL.md` |
 | 규칙 | `~/.claude/CLAUDE.md` | Codex 폴더(`CODEX_HOME`, 없으면 `~/.codex`)의 `AGENTS.md` |
 
-- **스킬**은 짧은 파일입니다. offbox를 언제 쓰는지, 쓰는 동안 늘 지킬 규칙을 알려 주고, 안내문은 프로그램에서 읽으라고 지시합니다.
+- **스킬**은 짧은 파일입니다. offbox를 언제 쓰는지, 쓰는 동안 늘 지킬 규칙을 알려 주고, 안내문은 프로그램에서 읽으라고 지시합니다. 안내문 본문은 설치된 프로그램이 출력하므로 항상 설치된 버전과 일치합니다.
 - **규칙**은 `<!-- offbox:rule:start -->`와 `<!-- offbox:rule:end -->` 사이의 몇 줄입니다. 에이전트가 어떤 폴더에서 빌드, 테스트, 프로그램 실행을 하기 전에 `offbox where`를 실행하고, 공유 폴더이면 `offbox run`으로 실행하게 합니다. 그래서 공유 폴더에서는 따로 말하지 않아도 에이전트가 원격으로 실행합니다. 설정 파일이 없으면 `offbox where`는 "공유 아님"으로 답하므로, 설정 전에도 이 규칙이 다른 작업을 막지 않습니다.
 - **그다음 에이전트에게 offbox 설정을 요청합니다.** 스킬이 에이전트를 설정 안내문으로 안내합니다.
 
@@ -255,8 +257,9 @@ ssh 테스트는 키를 직접 만들고, 사용자의 ssh 파일은 건드리�
 ## 문서
 
 - [English README](README.md)
-- [설계 기록](docs/design.md)
+- `offbox --help`, `offbox <명령> --help` — 경로 규칙, 종료 코드, 모든 옵션
+- `offbox skills get use`, `offbox skills get setup` — 에이전트가 읽는 안내문: 명령 실행 방법과 새 장비 쌍의 설정 절차
 
 ## 라이선스
 
-Rust workspace는 `MIT OR Apache-2.0`으로 표시되어 있습니다. 라이선스 파일은 아직 추가하지 않았습니다.
+[MIT](LICENSE) © 2026 JunYoungJo

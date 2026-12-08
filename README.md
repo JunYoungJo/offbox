@@ -10,6 +10,7 @@ The agent, its settings and its credentials stay local. Commands come back with 
 [Get started](#getting-started) · [For agents](#for-agents) · [How it works](#how-it-works) · [Platform status](#platform-status) · [한국어](README.ko.md)
 
 ![Status](https://img.shields.io/badge/status-in%20development-c0851a)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey)
 ![Agents](https://img.shields.io/badge/agents-Claude%20Code%20%C2%B7%20Codex-5a67d8)
@@ -34,7 +35,7 @@ A coding agent works best on your own machine: that is where its settings, its s
 offbox is for a setup where both machines see one source folder. The agent reads and edits files locally; offbox runs the commands remotely and makes the result usable.
 
 - **The agent stays on your machine** — Nothing about the agent moves to the remote side: no install of the agent there, no API keys there. Only the commands go.
-- **Results an agent can act on** — Paths in the output are local paths, the exit code is the remote command's, and offbox's own failures carry a fixed reason word.
+- **Results an agent can act on** — Paths in the output are local paths, the exit code is the remote command's, and offbox's own failures carry a fixed reason word ([exit codes](#exit-codes)).
 - **Nothing left behind** — When a command ends, is cancelled, or loses its connection, every process it started on the remote side is ended.
 
 ## Features
@@ -42,11 +43,10 @@ offbox is for a setup where both machines see one source folder. The agent reads
 - **Runs in the matching folder** — `offbox run` starts the command in the remote folder that is the same folder as the current one. `-C <dir>` picks another.
 - **Arguments arrive unchanged** — `offbox run git commit -m "a b"` passes each word as one argument. Shell code is explicit: `offbox run -c 'make && ./run-tests'`.
 - **Paths converted both ways** — Local paths in the command become remote paths; remote paths in the output become local ones. Windows and POSIX path formats are converted into each other.
-- **Exit codes with one meaning each** — The remote command's exit code is passed on. `125` means offbox itself failed, with a line `offbox: error[<reason>]: <text>`.
-- **The whole process tree ends** — A process group on Unix and a Job Object on Windows hold everything the command starts. Cancelling, a lost connection, or 20 seconds of silence from your machine ends all of it.
+- **One process tree per command** — A process group on Unix and a Job Object on Windows hold everything the command starts, so all of it is ended at once. 20 seconds of silence from your machine counts as a lost connection.
 - **The complete output in a log** — The last line on stderr names a log file, so an agent can read the part its tool cut off.
 - **Any reachable target** — A target is "a command that starts `offbox serve` over there": `ssh` by default, `docker exec -i` for a container, anything that connects standard input and output.
-- **A skill and a rule for agents** — `offbox install` adds a short skill for Claude Code and for Codex and other agents, and a short rule to their instruction files that has them check `offbox where` before they build. The guide itself is printed by the installed program, so it always matches the installed version.
+- **A skill and a rule for agents** — `offbox install` adds a short skill and a short rule for Claude Code, Codex and other agents, so that they check `offbox where` before they build. See [For agents](#for-agents).
 - **`offbox where`** — Tells whether a folder is shared and which target it belongs to, without connecting.
 - **`offbox doctor`** — Checks the connection, both roots of each mount, that the two roots really are one folder, and that the shell passes exit codes on.
 - **Works inside an agent's sandbox** — A blocked network is reported as `connect_failed`, not as a missing installation, and the log falls back to the temporary folder when the usual one cannot be written.
@@ -79,15 +79,17 @@ offbox is an early-stage project. There are no published builds yet; install fro
 
 ### Install
 
-On **both** machines, from a checkout of this repository:
+On **both** machines:
 
 ```sh
-cargo install --path crates/cli
+cargo install --locked --git https://github.com/JunYoungJo/offbox offbox
 ```
+
+From a checkout of this repository, `cargo install --path crates/cli` installs the same program.
 
 The remote machine must find `offbox` in a non-interactive session. If it does not, give the full path as `remote_bin` in the configuration.
 
-On Windows with Git Bash, copy `packaging/windows/offbox` next to `offbox.exe`. Git Bash rewrites arguments such as `/c` before starting a Windows program; the script turns that off.
+On Windows with Git Bash, copy [`packaging/windows/offbox`](packaging/windows/offbox) next to `offbox.exe`. Git Bash rewrites arguments such as `/c` before starting a Windows program; the script turns that off.
 
 ### Configure
 
@@ -172,7 +174,7 @@ What `offbox install` writes:
 | The skill | `~/.claude/skills/offbox/SKILL.md` | `~/.agents/skills/offbox/SKILL.md` |
 | The rule | `~/.claude/CLAUDE.md` | `AGENTS.md` in Codex's folder (`CODEX_HOME`, or `~/.codex`) |
 
-- **The skill** is a short file: it says when offbox applies, the rules that always hold while it is in use, and tells the agent to read the guide from the program.
+- **The skill** is a short file: it says when offbox applies, the rules that always hold while it is in use, and tells the agent to read the guide from the program. The guide is printed by the installed program, so it always matches the installed version.
 - **The rule** is a few lines between `<!-- offbox:rule:start -->` and `<!-- offbox:rule:end -->`. It tells the agent to run `offbox where` before it builds, tests or runs a program in a folder, and to go through `offbox run` when the folder is shared. An agent therefore needs no hint from you to work remotely in a shared folder. With no configuration file, `offbox where` answers "not shared", so the rule does no harm before offbox is set up.
 - **Then ask the agent to set offbox up.** The skill points it to the setup guide:
 
@@ -255,8 +257,9 @@ The ssh tests create their own keys and never touch your ssh files. Automated te
 ## Documentation
 
 - [한국어 소개와 시작하기](README.ko.md)
-- [Design notes (Korean)](docs/design.md)
+- `offbox --help` and `offbox <command> --help` — the path rules, the exit codes and every option
+- `offbox skills get use` and `offbox skills get setup` — the guides agents read: running commands, and setting up a new pair of machines
 
 ## License
 
-The Rust workspace is marked `MIT OR Apache-2.0`. License files have not been added yet.
+[MIT](LICENSE) © 2026 JunYoungJo
