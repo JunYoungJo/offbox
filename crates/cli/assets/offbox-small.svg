@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- The program icon at 16, 24 and 32 px. The lines are thicker than in offbox.svg and lie on a
+       16 px grid (16 units are one pixel at 16 px), so they stay sharp at these sizes. -->
+  <rect width="256" height="256" rx="56" fill="#1B1D22"/>
+  <path d="M80 96H72A24 24 0 0 0 48 120V184A24 24 0 0 0 72 208H136A24 24 0 0 0 160 184V176" fill="none" stroke="#ECE9E2" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M112 144L208 48M144 48H208V112" fill="none" stroke="#E8A33D" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -2,3 +2,5 @@
 # out with CRLF, and a file the program reads as text (a skill text, a test fixture) then
 # differs between Windows and the other platforms.
 * text=auto eol=lf
+# The icon is not text, so its bytes are never converted.
+*.ico binary
