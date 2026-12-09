@@ -1,6 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <!-- The program icon: a command leaving this box. offbox.ico holds this drawing at 48, 64 and
-       256 px, and offbox-small.svg at 16, 24 and 32 px. -->
+       256 px, and offbox-small.svg at 16, 24 and 32 px. assets/icon.png at the root of the
+       repository is this drawing at 512 px, for tools that show an icon for a repository. -->
   <rect x="16" y="16" width="224" height="224" rx="52" fill="#1B1D22"/>
   <path d="M116 72H84A24 24 0 0 0 60 96V172A24 24 0 0 0 84 196H160A24 24 0 0 0 184 172V140" fill="none" stroke="#ECE9E2" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M120 136L196 60M152 60H196V104" fill="none" stroke="#E8A33D" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
